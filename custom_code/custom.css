@@ -1,0 +1,7 @@
+/* qgis2web custom CSS. Loaded after the generated map styles. */
+/* retouches ajoutées après l'export qgis2web */
+.info h2{font-size:17px;line-height:1.25;margin:0;max-width:330px;color:#2b2140}
+.leaflet-control.abstract,.leaflet-control.abstractUncollapsed{max-width:300px;font-size:13px}
+.leaflet-popup-content th{text-align:left;padding-right:12px;font-weight:500}
+.leaflet-popup-content td{text-align:right;font-weight:700}
+@media(max-width:600px){.info h2{max-width:260px;font-size:15px}}
