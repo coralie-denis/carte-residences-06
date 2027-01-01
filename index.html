@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="fr">
+    <head>
+        <meta charset="utf-8">
+        <meta http-equiv="X-UA-Compatible" content="IE=edge">
+        <meta name="viewport" content="initial-scale=1,user-scalable=no,maximum-scale=1,width=device-width">
+        <meta name="mobile-web-app-capable" content="yes">
+        <meta name="apple-mobile-web-app-capable" content="yes">
+        <link rel="stylesheet" href="css/leaflet.css">
+        <link rel="stylesheet" href="css/L.Control.Layers.Tree.css">
+        <link rel="stylesheet" href="css/qgis2web.css">
+        <link rel="stylesheet" href="css/fontawesome-all.min.css">
+        <link rel="stylesheet" href="css/leaflet-search.css">
+        <link rel="stylesheet" href="css/leaflet.photon.css">
+        <link rel="stylesheet" href="./custom_code/custom.css">
+        <style>
+        html, body, #map {
+            width: 100%;
+            height: 100%;
+            padding: 0;
+            margin: 0;
+        }
+        </style>
+        <title>Alpes-Maritimes : là où les résidences secondaires pèsent trop lourd</title>
+    </head>
+    <body>
+        <div id="map">
+        </div>
+        <script src="js/qgis2web_expressions.js"></script>
+        <script src="js/leaflet.js"></script>
+        <script src="js/L.Control.Layers.Tree.min.js"></script>
+        <script src="js/leaflet.rotatedMarker.js"></script>
+        <script src="js/leaflet.pattern.js"></script>
+        <script src="js/leaflet-hash.js"></script>
+        <script src="js/Autolinker.min.js"></script>
+        <script src="js/rbush.min.js"></script>
+        <script src="js/labelgun.min.js"></script>
+        <script src="js/labels.js"></script>
+        <script src="js/leaflet.photon.js"></script>
+        <script src="js/leaflet-search.js"></script>
+        <script src="data/Partdesrsidencessecondairesen2023_1.js"></script>
+        <script src="data/Nombredersidencessecondairesen2023_2.js"></script>
+        <script>
+        var highlightLayer;
+        function highlightFeature(e) {
+            highlightLayer = e.target;
+
+            if (e.target.feature.geometry.type === 'LineString' || e.target.feature.geometry.type === 'MultiLineString') {
+              highlightLayer.setStyle({
+                color: 'rgba(255, 255, 0, 1.00)',
+              });
+            } else {
+              highlightLayer.setStyle({
+                fillColor: 'rgba(255, 255, 0, 1.00)',
+                fillOpacity: 1
+              });
+            }
+        }
+        var map = L.map('map', {
+            zoomControl:false, zoomSnap:0.25, maxZoom:16, minZoom:8
+        }).fitBounds([[43.48,6.63],[44.36,7.72]]);
+        var hash = new L.Hash(map);
+        map.attributionControl.setPrefix('<a href="https://github.com/qgis2web/qgis2web" target="_blank">qgis2web</a> &middot; <a href="https://leafletjs.com" title="A JS library for interactive maps">Leaflet</a> &middot; <a href="https://qgis.org">QGIS</a>');
+        var autolinker = new Autolinker({truncate: {length: 30, location: 'smart'}});
+        // remove popup's row if "visible-with-data"
+        function removeEmptyRowsFromPopupContent(content, feature) {
+         var tempDiv = document.createElement('div');
+         tempDiv.innerHTML = content;
+         var rows = tempDiv.querySelectorAll('tr');
+         for (var i = 0; i < rows.length; i++) {
+             var td = rows[i].querySelector('td.visible-with-data');
+             var key = td ? td.id : '';
+             if (td && td.classList.contains('visible-with-data') && feature.properties[key] == null) {
+                 rows[i].parentNode.removeChild(rows[i]);
+             }
+         }
+         return tempDiv.innerHTML;
+        }
+        // modify popup if contains media
+        function addClassToPopupIfMedia(content, popup) {
+            var tempDiv = document.createElement('div');
+            tempDiv.innerHTML = content;
+            var imgTd = tempDiv.querySelector('td img');
+            if (imgTd) {
+                var src = imgTd.getAttribute('src');
+                if (/\.(jpg|jpeg|png|gif|bmp|webp|avif)$/i.test(src)) {
+                    popup._contentNode.classList.add('media');
+                    var img = popup._contentNode.querySelector('td img');
+                    if (img) {
+                        // If already loaded (cache), update immediately
+                        if (img.complete && img.naturalHeight > 0) {
+                            popup.update();
+                        } else {
+                            img.addEventListener('load', function() {
+                                popup.update();
+                            });
+                            img.addEventListener('error', function() {
+                                popup.update();
+                            });
+                        }
+                    }
+                } else if (/\.(mp3|wav|ogg|aac)$/i.test(src)) {
+                    var audio = document.createElement('audio');
+                    audio.controls = true;
+                    audio.src = src;
+                    imgTd.parentNode.replaceChild(audio, imgTd);
+                    popup._contentNode.classList.add('media');
+                    setTimeout(function() {
+                        popup.setContent(tempDiv.innerHTML);
+                        popup.update();
+                    }, 10);
+                } else if (/\.(mp4|webm|ogg|mov)$/i.test(src)) {
+                    var video = document.createElement('video');
+                    video.controls = true;
+                    video.src = src;
+                    video.style.width = "400px";
+                    video.style.height = "300px";
+                    video.style.maxHeight = "60vh";
+                    video.style.maxWidth = "60vw";
+                    imgTd.parentNode.replaceChild(video, imgTd);
+                    popup._contentNode.classList.add('media');
+                    // Aggiorna il popup quando il video carica i metadati
+                    video.addEventListener('loadedmetadata', function() {
+                        popup.update();
+                    });
+                    setTimeout(function() {
+                        popup.setContent(tempDiv.innerHTML);
+                        popup.update();
+                    }, 10);
+                } else {
+                    popup._contentNode.classList.remove('media');
+                }
+            } else {
+                popup._contentNode.classList.remove('media');
+            }
+        }
+        var title = new L.Control({'position':'topleft'});
+        title.onAdd = function (map) {
+            this._div = L.DomUtil.create('div', 'info');
+            this.update();
+            return this._div;
+        };
+        title.update = function () {
+            this._div.innerHTML = '<h2>Alpes-Maritimes : là où les résidences secondaires pèsent trop lourd</h2>';
+        };
+        title.addTo(map);
+        var abstract = new L.Control({'position':'bottomleft'});
+        abstract.onAdd = function (map) {
+            this._div = L.DomUtil.create('div',
+            'leaflet-control abstract');
+            this._div.id = 'abstract'
+                this._div.setAttribute("onmouseenter", "abstract.show()");
+                this._div.setAttribute("onmouseleave", "abstract.hide()");
+                this.hide();
+                return this._div;
+            };
+            abstract.hide = function () {
+                this._div.classList.remove("abstractUncollapsed");
+                this._div.classList.add("abstract");
+                this._div.innerHTML = 'i'
+            }
+            abstract.show = function () {
+                this._div.classList.remove("abstract");
+                this._div.classList.add("abstractUncollapsed");
+                this._div.innerHTML = 'Part des résidences secondaires et logements occasionnels en 2023. En orange et rouge : les communes au-dessus de 20 %, un des critères qui permettent d\'inscrire une servitude de résidence principale au PLU (loi Le Meur, 2024). Sources : Insee, RP 2023 ; contours IGN simplifiés. Carte réalisée dans un cadre universitaire, association fictive.';
+        };
+        abstract.addTo(map);
+        var zoomControl = L.control.zoom({
+            position: 'topleft'
+        }).addTo(map);
+        var bounds_group = new L.featureGroup([]);
+        function setBounds() {
+        }
+        map.createPane('pane_FondPlanIGN_0');
+        map.getPane('pane_FondPlanIGN_0').style.zIndex = 400;
+        var layer_FondPlanIGN_0 = L.tileLayer('https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', {
+            pane: 'pane_FondPlanIGN_0',
+            opacity: 1.0,
+            attribution: '<a href="https://geoservices.ign.fr">IGN Géoplateforme</a>',
+            minZoom: 8,
+            maxZoom: 16,
+            minNativeZoom: 0,
+            maxNativeZoom: 19
+        });
+        layer_FondPlanIGN_0;
+        map.addLayer(layer_FondPlanIGN_0);
+        function pop_Partdesrsidencessecondairesen2023_1(feature, layer) {
+            layer.on({
+                mouseout: function(e) {
+                    for (var i in e.target._eventParents) {
+                        if (typeof e.target._eventParents[i].resetStyle === 'function') {
+                            e.target._eventParents[i].resetStyle(e.target);
+                        }
+                    }
+                },
+                mouseover: highlightFeature,
+            });
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">Commune</th>\
+                        <td>' + (feature.properties['nom'] !== null ? autolinker.link(String(feature.properties['nom']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Total des logements</th>\
+                        <td>' + (feature.properties['logements'] !== null ? autolinker.link(String(feature.properties['logements']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Résidences principales (%)</th>\
+                        <td>' + (feature.properties['part_rp'] !== null ? autolinker.link(String(feature.properties['part_rp']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Résidences secondaires (%)</th>\
+                        <td>' + (feature.properties['part_rs'] !== null ? autolinker.link(String(feature.properties['part_rs']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Nombre de résidences secondaires (estimé)</th>\
+                        <td>' + (feature.properties['nb_rs'] !== null ? autolinker.link(String(feature.properties['nb_rs']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Au-dessus du seuil de 20 %</th>\
+                        <td>' + (feature.properties['seuil20'] !== null ? autolinker.link(String(feature.properties['seuil20']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_Partdesrsidencessecondairesen2023_1_0(feature) {
+            if (feature.properties['part_rs'] >= 0.000000 && feature.properties['part_rs'] <= 10.000000 ) {
+                return {
+                pane: 'pane_Partdesrsidencessecondairesen2023_1',
+                opacity: 1,
+                color: 'rgba(255,255,255,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0, 
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(77,143,172,0.803921568627451)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['part_rs'] >= 10.000000 && feature.properties['part_rs'] <= 20.000000 ) {
+                return {
+                pane: 'pane_Partdesrsidencessecondairesen2023_1',
+                opacity: 1,
+                color: 'rgba(255,255,255,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0, 
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(183,211,223,0.803921568627451)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['part_rs'] >= 20.000000 && feature.properties['part_rs'] <= 40.000000 ) {
+                return {
+                pane: 'pane_Partdesrsidencessecondairesen2023_1',
+                opacity: 1,
+                color: 'rgba(255,255,255,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0, 
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(253,201,139,0.8431372549019608)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['part_rs'] >= 40.000000 && feature.properties['part_rs'] <= 60.000000 ) {
+                return {
+                pane: 'pane_Partdesrsidencessecondairesen2023_1',
+                opacity: 1,
+                color: 'rgba(255,255,255,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0, 
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(238,123,63,0.8431372549019608)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['part_rs'] >= 60.000000 && feature.properties['part_rs'] <= 100.000000 ) {
+                return {
+                pane: 'pane_Partdesrsidencessecondairesen2023_1',
+                opacity: 1,
+                color: 'rgba(255,255,255,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0, 
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(168,32,26,0.8431372549019608)',
+                interactive: true,
+            }
+            }
+        }
+        map.createPane('pane_Partdesrsidencessecondairesen2023_1');
+        map.getPane('pane_Partdesrsidencessecondairesen2023_1').style.zIndex = 401;
+        map.getPane('pane_Partdesrsidencessecondairesen2023_1').style['mix-blend-mode'] = 'normal';
+        var layer_Partdesrsidencessecondairesen2023_1 = new L.geoJson(json_Partdesrsidencessecondairesen2023_1, {
+            attribution: 'Insee RP 2023, IGN',
+            interactive: true,
+            dataVar: 'json_Partdesrsidencessecondairesen2023_1',
+            layerName: 'layer_Partdesrsidencessecondairesen2023_1',
+            pane: 'pane_Partdesrsidencessecondairesen2023_1',
+            onEachFeature: pop_Partdesrsidencessecondairesen2023_1,
+            style: style_Partdesrsidencessecondairesen2023_1_0,
+        });
+        bounds_group.addLayer(layer_Partdesrsidencessecondairesen2023_1);
+        map.addLayer(layer_Partdesrsidencessecondairesen2023_1);
+        function pop_Nombredersidencessecondairesen2023_2(feature, layer) {
+            layer.on({
+                mouseout: function(e) {
+                    for (var i in e.target._eventParents) {
+                        if (typeof e.target._eventParents[i].resetStyle === 'function') {
+                            e.target._eventParents[i].resetStyle(e.target);
+                        }
+                    }
+                },
+                mouseover: highlightFeature,
+            });
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">Commune</th>\
+                        <td>' + (feature.properties['nom'] !== null ? autolinker.link(String(feature.properties['nom']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Total des logements</th>\
+                        <td>' + (feature.properties['logements'] !== null ? autolinker.link(String(feature.properties['logements']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Résidences principales (%)</th>\
+                        <td>' + (feature.properties['part_rp'] !== null ? autolinker.link(String(feature.properties['part_rp']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Résidences secondaires (%)</th>\
+                        <td>' + (feature.properties['part_rs'] !== null ? autolinker.link(String(feature.properties['part_rs']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Nombre de résidences secondaires (estimé)</th>\
+                        <td>' + (feature.properties['nb_rs'] !== null ? autolinker.link(String(feature.properties['nb_rs']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Au-dessus du seuil de 20 %</th>\
+                        <td>' + (feature.properties['seuil20'] !== null ? autolinker.link(String(feature.properties['seuil20']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_Nombredersidencessecondairesen2023_2_0(feature) {
+            if (feature.properties['nb_rs'] >= 0.000000 && feature.properties['nb_rs'] <= 500.000000 ) {
+                return {
+                pane: 'pane_Nombredersidencessecondairesen2023_2',
+                radius: 2.0,
+                opacity: 1,
+                color: 'rgba(43,33,64,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(43,33,64,0.3333333333333333)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['nb_rs'] >= 500.000000 && feature.properties['nb_rs'] <= 2000.000000 ) {
+                return {
+                pane: 'pane_Nombredersidencessecondairesen2023_2',
+                radius: 4.2,
+                opacity: 1,
+                color: 'rgba(43,33,64,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(43,33,64,0.3333333333333333)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['nb_rs'] >= 2000.000000 && feature.properties['nb_rs'] <= 5000.000000 ) {
+                return {
+                pane: 'pane_Nombredersidencessecondairesen2023_2',
+                radius: 7.2,
+                opacity: 1,
+                color: 'rgba(43,33,64,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(43,33,64,0.3333333333333333)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['nb_rs'] >= 5000.000000 && feature.properties['nb_rs'] <= 15000.000000 ) {
+                return {
+                pane: 'pane_Nombredersidencessecondairesen2023_2',
+                radius: 11.6,
+                opacity: 1,
+                color: 'rgba(43,33,64,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(43,33,64,0.3333333333333333)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['nb_rs'] >= 15000.000000 && feature.properties['nb_rs'] <= 40000.000000 ) {
+                return {
+                pane: 'pane_Nombredersidencessecondairesen2023_2',
+                radius: 17.0,
+                opacity: 1,
+                color: 'rgba(43,33,64,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(43,33,64,0.3333333333333333)',
+                interactive: true,
+            }
+            }
+        }
+        map.createPane('pane_Nombredersidencessecondairesen2023_2');
+        map.getPane('pane_Nombredersidencessecondairesen2023_2').style.zIndex = 402;
+        map.getPane('pane_Nombredersidencessecondairesen2023_2').style['mix-blend-mode'] = 'normal';
+        var layer_Nombredersidencessecondairesen2023_2 = new L.geoJson(json_Nombredersidencessecondairesen2023_2, {
+            attribution: 'Insee RP 2023, IGN',
+            interactive: true,
+            dataVar: 'json_Nombredersidencessecondairesen2023_2',
+            layerName: 'layer_Nombredersidencessecondairesen2023_2',
+            pane: 'pane_Nombredersidencessecondairesen2023_2',
+            onEachFeature: pop_Nombredersidencessecondairesen2023_2,
+            pointToLayer: function (feature, latlng) {
+                var context = {
+                    feature: feature,
+                    variables: {}
+                };
+                return L.circleMarker(latlng, style_Nombredersidencessecondairesen2023_2_0(feature));
+            },
+        });
+        bounds_group.addLayer(layer_Nombredersidencessecondairesen2023_2);
+        map.addLayer(layer_Nombredersidencessecondairesen2023_2);
+        var overlaysTree = [
+            {label: 'Nombre de résidences secondaires en 2023<br /><table><tr><td style="text-align: center;"><img src="legend/Nombredersidencessecondairesen2023_2_Moinsde5000.png" /></td><td>Moins de 500</td></tr><tr><td style="text-align: center;"><img src="legend/Nombredersidencessecondairesen2023_2_500a20001.png" /></td><td>500 à 2 000</td></tr><tr><td style="text-align: center;"><img src="legend/Nombredersidencessecondairesen2023_2_2000a50002.png" /></td><td>2 000 à 5 000</td></tr><tr><td style="text-align: center;"><img src="legend/Nombredersidencessecondairesen2023_2_5000a150003.png" /></td><td>5 000 à 15 000</td></tr><tr><td style="text-align: center;"><img src="legend/Nombredersidencessecondairesen2023_2_Plusde150004.png" /></td><td>Plus de 15 000</td></tr></table>', layer: layer_Nombredersidencessecondairesen2023_2},
+            {label: 'Part des résidences secondaires en 2023 (%)<br /><table><tr><td style="text-align: center;"><img src="legend/Partdesrsidencessecondairesen2023_1_Moinsde100.png" /></td><td>Moins de 10 %</td></tr><tr><td style="text-align: center;"><img src="legend/Partdesrsidencessecondairesen2023_1_10a201.png" /></td><td>10 à 20 %</td></tr><tr><td style="text-align: center;"><img src="legend/Partdesrsidencessecondairesen2023_1_Plusde20a402.png" /></td><td>Plus de 20 à 40 %</td></tr><tr><td style="text-align: center;"><img src="legend/Partdesrsidencessecondairesen2023_1_40a603.png" /></td><td>40 à 60 %</td></tr><tr><td style="text-align: center;"><img src="legend/Partdesrsidencessecondairesen2023_1_Plusde604.png" /></td><td>Plus de 60 %</td></tr></table>', layer: layer_Partdesrsidencessecondairesen2023_1},
+            {label: "Fond Plan IGN", layer: layer_FondPlanIGN_0},]
+        var lay = L.control.layers.tree(null, overlaysTree,{
+            //namedToggle: true,
+            //selectorBack: false,
+            //closedSymbol: '&#8862; &#x1f5c0;',
+            //openedSymbol: '&#8863; &#x1f5c1;',
+            //collapseAll: 'Collapse all',
+            //expandAll: 'Expand all',
+            collapsed: false, 
+        });
+        lay.addTo(map);
+		document.addEventListener("DOMContentLoaded", function() {
+            // set new Layers List height which considers toggle icon
+            function newLayersListHeight() {
+                var layerScrollbarElement = document.querySelector('.leaflet-control-layers-scrollbar');
+                if (layerScrollbarElement) {
+                    var layersListElement = document.querySelector('.leaflet-control-layers-list');
+                    var originalHeight = layersListElement.style.height 
+                        || window.getComputedStyle(layersListElement).height;
+                    var newHeight = parseFloat(originalHeight) - 50;
+                    layersListElement.style.height = newHeight + 'px';
+                }
+            }
+            var isLayersListExpanded = true;
+            var controlLayersElement = document.querySelector('.leaflet-control-layers');
+            var toggleLayerControl = document.querySelector('.leaflet-control-layers-toggle');
+            // toggle Collapsed/Expanded and apply new Layers List height
+            toggleLayerControl.addEventListener('click', function() {
+                if (isLayersListExpanded) {
+                    controlLayersElement.classList.remove('leaflet-control-layers-expanded');
+                } else {
+                    controlLayersElement.classList.add('leaflet-control-layers-expanded');
+                }
+                isLayersListExpanded = !isLayersListExpanded;
+                newLayersListHeight()
+            });	
+			// apply new Layers List height if toggle layerstree
+			if (controlLayersElement) {
+				controlLayersElement.addEventListener('click', function(event) {
+					var toggleLayerHeaderPointer = event.target.closest('.leaflet-layerstree-header-pointer span');
+					if (toggleLayerHeaderPointer) {
+						newLayersListHeight();
+					}
+				});
+			}
+            // Collapsed/Expanded at Start to apply new height
+            setTimeout(function() {
+                toggleLayerControl.click();
+            }, 10);
+            setTimeout(function() {
+                toggleLayerControl.click();
+            }, 10);
+            // Collapsed touch/small screen
+            var isSmallScreen = window.innerWidth < 650;
+            if (isSmallScreen) {
+                setTimeout(function() {
+                    controlLayersElement.classList.remove('leaflet-control-layers-expanded');
+                    isLayersListExpanded = !isLayersListExpanded;
+                }, 500);
+            }  
+        });       
+        setBounds();
+        map.addControl(new L.Control.Search({
+            layer: layer_Partdesrsidencessecondairesen2023_1,
+            initial: false,
+            hideMarkerOnCollapse: true,
+            propertyName: 'nom'}));
+        if (typeof url === 'undefined') {
+            document.getElementsByClassName('search-button')[0].className += ' fa fa-binoculars';
+        } else {
+            document.getElementsByClassName('search-button')[1].className += ' fa fa-binoculars';
+        }
+        </script>        
+        <script src="./custom_code/custom.js"></script>
+    </body>
+</html>
